@@ -993,7 +993,10 @@ function LiveTape({ address, chain }: { address: string, chain: string }) {
                 blockUnixTime: payload.new.block_unix_time,
                 txHash: payload.new.tx_hash
               };
-              setTrades(prev => [newTrade, ...prev].slice(0, 50));
+              // setTrades(prev => [newTrade, ...prev].slice(0, 50));
+              setTrades(prev => [newTrade, ...prev].slice(0, Math.max(50, prev.length + 1)).slice(0, 500));
+
+
             }
           }
         )
