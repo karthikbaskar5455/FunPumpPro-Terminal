@@ -954,55 +954,95 @@ function LiveTape({ address, chain }: { address: string, chain: string }) {
     let isMounted = true;
     let channel: any;
 
+    // const initTape = async () => {
+    //   // 1. Fetch initial history via our local Next.js proxy
+    //   try {
+    //     const res = await fetch(`/api/history/${chain.toLowerCase()}/${address}?offset=0`);
+    //     const json = await res.json();
+    //     if (json.success && json.data?.items && isMounted) {
+    //       setTrades(json.data.items);
+    //     }
+    //   } catch (err) {
+    //     console.warn("[HISTORY] Proxy fetch failed.");
+    //   }
+
+    //   if (!isMounted) return;
+      
+    //   // 2. Register with the Helius Webhook (Solana Only)
+    //   if (isSolana) {
+    //     fetch('/api/stream/solana', {
+    //       method: 'POST',
+    //       body: JSON.stringify({ address })
+    //     }).catch(console.error);
+    //   }else if (isBase) {
+    //     fetch('/api/stream/base', { method: 'POST', body: JSON.stringify({ address }) }).catch(console.error);
+    //   }
+
+    //   setStatus("SUPABASE LIVE");
+
+    //   // 3. Listen directly to Supabase Realtime (No Browser WebSockets!)
+    //   const tableName = isSolana ? 'solana_trades' : 'base_trades';
+    //   channel = supabase
+    //     .channel(`live_tape_${address}`)
+    //     .on(
+    //       'postgres_changes',
+    //       { event: 'INSERT', schema: 'public', table: tableName, filter: `token_address=eq.${address}` },
+    //       (payload) => {
+    //         if (isMounted) {
+    //           const newTrade = {
+    //             side: payload.new.side,
+    //             volumeUSD: payload.new.volume_usd,
+    //             blockUnixTime: payload.new.block_unix_time,
+    //             txHash: payload.new.tx_hash
+    //           };
+    //           // setTrades(prev => [newTrade, ...prev].slice(0, 50));
+    //           setTrades(prev => [newTrade, ...prev].slice(0, Math.max(50, prev.length + 1)).slice(0, 500));
+
+
+    //         }
+    //       }
+    //     )
+    //     .subscribe();
+    // };
     const initTape = async () => {
-      // 1. Fetch initial history via our local Next.js proxy
-      try {
-        const res = await fetch(`/api/history/${chain.toLowerCase()}/${address}?offset=0`);
-        const json = await res.json();
-        if (json.success && json.data?.items && isMounted) {
-          setTrades(json.data.items);
-        }
-      } catch (err) {
-        console.warn("[HISTORY] Proxy fetch failed.");
+      // 1. Ask Supabase for history FIRST
+      const tableName = isSolana ? 'solana_trades' : 'base_trades';
+      const { data: dbHistory } = await supabase.from(tableName).select('*').eq('token_address', address).order('block_unix_time', { ascending: false }).limit(50);
+
+      if (dbHistory && dbHistory.length > 0 && isMounted) {
+        setTrades(dbHistory.map(t => ({ side: t.side, volumeUSD: t.volume_usd, blockUnixTime: t.block_unix_time, txHash: t.tx_hash })));
+      } else {
+        try {
+          const res = await fetch(`/api/history/${chain.toLowerCase()}/${address}?offset=0`);
+          const json = await res.json();
+          if (json.success && json.data?.items && isMounted) setTrades(json.data.items);
+        } catch (err) {}
       }
 
       if (!isMounted) return;
       
-      // 2. Register with the Helius Webhook (Solana Only)
+      // 2. FIRE THE REMOTE CONTROLS IMMEDIATELY
       if (isSolana) {
-        fetch('/api/stream/solana', {
-          method: 'POST',
-          body: JSON.stringify({ address })
-        }).catch(console.error);
+        fetch('/api/stream/solana', { method: 'POST', body: JSON.stringify({ address }) }).catch(console.error);
+      } else {
+        fetch('/api/stream/base', { method: 'POST', body: JSON.stringify({ address }) }).catch(console.error);
       }
 
       setStatus("SUPABASE LIVE");
 
-      // 3. Listen directly to Supabase Realtime (No Browser WebSockets!)
-      const tableName = isSolana ? 'solana_trades' : 'base_trades';
+      // 3. Connect the WebSockets
+      const channelName = `live_tape_${address}`;
+      const existingChannel = supabase.getChannels().find(c => c.topic === `realtime:public:${tableName}:token_address=eq.${address}`);
+      if (existingChannel) await supabase.removeChannel(existingChannel);
+
       channel = supabase
-        .channel(`live_tape_${address}`)
-        .on(
-          'postgres_changes',
-          { event: 'INSERT', schema: 'public', table: tableName, filter: `token_address=eq.${address}` },
+        .channel(channelName)
+        .on('postgres_changes', { event: 'INSERT', schema: 'public', table: tableName, filter: `token_address=eq.${address}` },
           (payload) => {
-            if (isMounted) {
-              const newTrade = {
-                side: payload.new.side,
-                volumeUSD: payload.new.volume_usd,
-                blockUnixTime: payload.new.block_unix_time,
-                txHash: payload.new.tx_hash
-              };
-              // setTrades(prev => [newTrade, ...prev].slice(0, 50));
-              setTrades(prev => [newTrade, ...prev].slice(0, Math.max(50, prev.length + 1)).slice(0, 500));
-
-
-            }
+            if (isMounted) setTrades(prev => [{ side: payload.new.side, volumeUSD: payload.new.volume_usd, blockUnixTime: payload.new.block_unix_time, txHash: payload.new.tx_hash }, ...prev].slice(0, Math.max(50, prev.length + 1)).slice(0, 500));
           }
-        )
-        .subscribe();
+        ).subscribe();
     };
-
     initTape();
 
     return () => {

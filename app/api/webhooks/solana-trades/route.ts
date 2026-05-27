@@ -46,7 +46,7 @@ export async function POST(req: Request) {
 
     if (tradesToInsert.length > 0) {
       await supabase.from('solana_trades').upsert(tradesToInsert, { onConflict: 'tx_hash' });
-      console.log(`🔥 [SOLANA TAPE] Streamed ${tradesToInsert.length} trades to Supabase`);
+      // console.log(`🔥 [SOLANA TAPE] Streamed ${tradesToInsert.length} trades to Supabase`);
     }
 
     return NextResponse.json({ status: 'success' });
